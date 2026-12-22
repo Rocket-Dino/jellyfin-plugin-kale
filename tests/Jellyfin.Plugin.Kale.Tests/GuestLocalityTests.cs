@@ -13,7 +13,7 @@ public class GuestLocalityTests
     private static readonly Guid Guest = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid Member = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly DateTime T0 = new(2026, 11, 19, 10, 0, 0, DateTimeKind.Utc);
-    private static readonly IPAddress Router = IPAddress.Parse("10.20.0.28");
+    private static readonly IPAddress Router = IPAddress.Parse("10.0.1.128");
     private static readonly IPAddress Doorway = IPAddress.Parse("203.0.113.7");
 
     private static GuestLocalityBook Book(out List<GuestSighting> store)
@@ -46,7 +46,7 @@ public class GuestLocalityTests
         var book = Book(out var store);
         Assert.True(book.Observe(Guest, "sam", Router, local: true, trustLive: false, T0));
         Assert.Equal(GuestLocalityBook.GuestsLookLocal, book.State());
-        Assert.Equal("10.20.0.28", store[0].LocalAddress);
+        Assert.Equal("10.0.1.128", store[0].LocalAddress);
         Assert.Equal(GuestLocalityFix.ExcludeAddress, GuestLocalityBook.FixFor(Router, false, configured: false, trustLive: false));
 
         // The session ends: nothing re-observes, and the sighting stays while the address is still local.
@@ -135,24 +135,24 @@ public class GuestLocalityTests
     [Fact]
     public void AnExclusionIsAppendedAfterTheOwnersEntriesAndNeverDuplicated()
     {
-        var owner = new[] { "10.20.0.0/22", "!10.20.0.40", "192.168.50.0/24" };
+        var owner = new[] { "10.0.0.0/22", "!10.0.1.140", "192.168.8.0/24" };
         var (list, added) = LanExclusions.Append(owner, Router);
-        Assert.Equal(new[] { "10.20.0.0/22", "!10.20.0.40", "192.168.50.0/24", "!10.20.0.28" }, list);
-        Assert.Equal("!10.20.0.28", added);
+        Assert.Equal(new[] { "10.0.0.0/22", "!10.0.1.140", "192.168.8.0/24", "!10.0.1.128" }, list);
+        Assert.Equal("!10.0.1.128", added);
 
-        var (again, none) = LanExclusions.Append(new[] { "a", " !10.20.0.28 " }, Router);
+        var (again, none) = LanExclusions.Append(new[] { "a", " !10.0.1.128 " }, Router);
         Assert.Null(none);
-        Assert.Equal(new[] { "a", " !10.20.0.28 " }, again);
-        Assert.Equal("!10.20.0.28", LanExclusions.EntryFor(IPAddress.Parse("::ffff:10.20.0.28")));
+        Assert.Equal(new[] { "a", " !10.0.1.128 " }, again);
+        Assert.Equal("!10.0.1.128", LanExclusions.EntryFor(IPAddress.Parse("::ffff:10.0.1.128")));
     }
 
     [Fact]
     public void OnlyAnOpenExcludeAddressSightingMayBeExcluded()
     {
-        var report = ReportWith(("10.20.0.28", GuestLocalityFix.ExcludeAddress), ("127.0.0.1", GuestLocalityFix.RestartJellyfin));
+        var report = ReportWith(("10.0.1.128", GuestLocalityFix.ExcludeAddress), ("127.0.0.1", GuestLocalityFix.RestartJellyfin));
         Assert.Null(LanExclusions.Refusal(Router, IPAddress.Loopback, report));
-        Assert.Null(LanExclusions.Refusal(IPAddress.Parse("::ffff:10.20.0.28"), IPAddress.Loopback, report));
-        Assert.Equal(GuestLocalityExclusion.NotASighting, LanExclusions.Refusal(IPAddress.Parse("10.20.0.33"), IPAddress.Loopback, report));
+        Assert.Null(LanExclusions.Refusal(IPAddress.Parse("::ffff:10.0.1.128"), IPAddress.Loopback, report));
+        Assert.Equal(GuestLocalityExclusion.NotASighting, LanExclusions.Refusal(IPAddress.Parse("10.0.1.133"), IPAddress.Loopback, report));
         Assert.Equal(GuestLocalityExclusion.NotASighting, LanExclusions.Refusal(Router, IPAddress.Loopback, ReportWith()));
     }
 
@@ -161,10 +161,10 @@ public class GuestLocalityTests
     {
         // Even when a (malformed) report would call for it.
         var report = ReportWith(("127.0.0.1", GuestLocalityFix.ExcludeAddress), ("::1", GuestLocalityFix.ExcludeAddress),
-            ("10.20.0.28", GuestLocalityFix.Unknown));
+            ("10.0.1.128", GuestLocalityFix.Unknown));
         Assert.Equal(GuestLocalityExclusion.NotExcludable, LanExclusions.Refusal(IPAddress.Loopback, IPAddress.Loopback, report));
         Assert.Equal(GuestLocalityExclusion.NotExcludable, LanExclusions.Refusal(IPAddress.IPv6Loopback, IPAddress.IPv6Loopback, report));
-        Assert.Equal(GuestLocalityExclusion.NotExcludable, LanExclusions.Refusal(Router, Router, ReportWith(("10.20.0.28", GuestLocalityFix.ExcludeAddress))));
+        Assert.Equal(GuestLocalityExclusion.NotExcludable, LanExclusions.Refusal(Router, Router, ReportWith(("10.0.1.128", GuestLocalityFix.ExcludeAddress))));
         Assert.Equal(GuestLocalityExclusion.NotExcludable, LanExclusions.Refusal(Router, IPAddress.Loopback, report)); // fix isn't excludeAddress
     }
 

@@ -265,7 +265,34 @@ public class ShareGrantsTests
     public void TheOwnGrantBodyHasNoAccountToName() =>
         Assert.DoesNotContain(typeof(SelfGrantBody).GetProperties(), p => p.PropertyType == typeof(Guid) || p.Name.Contains("User", StringComparison.Ordinal));
 
+    [Fact]
+    public void PairingProofAllowsClockSkewButNeverOutlivesTheGrant()
+    {
+        var issuer = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var verifier = issuer.AddMilliseconds(-73);
+        var expiry = PairingAuthorization.ProofExpiry(issuer, issuer.AddMinutes(2));
+        Assert.InRange(expiry - verifier.ToUnixTimeSeconds(), 1L, 45L);
+        var soon = issuer.AddSeconds(3);
+        Assert.Equal(soon.ToUnixTimeSeconds(), PairingAuthorization.ProofExpiry(issuer, soon));
+    }
+
+    [Fact]
+    public void PairingRequiresAnUnspentOwnerInvitationWithAnEnrolmentKey()
+    {
+        var grant = new ShareGrant { ExpiresUtc = _now.AddMinutes(5) };
+        Assert.False(PairingAuthorization.Pending(grant, _now));
+        grant.EnrolmentKey = "test-device";
+        Assert.True(PairingAuthorization.Pending(grant, _now));
+        Assert.False(PairingAuthorization.Pending(grant, grant.ExpiresUtc));
+        grant.FromDevice = "own device";
+        Assert.False(PairingAuthorization.Pending(grant, _now));
+        grant.FromDevice = null;
+        grant.RedeemedUtc = _now;
+        Assert.False(PairingAuthorization.Pending(grant, _now));
+    }
+
     [Theory]
+    [InlineData(nameof(KaleShareController.AuthorizePairing))]
     [InlineData(nameof(KaleShareController.CreateGrant))]
     [InlineData(nameof(KaleShareController.ListGrants))]
     [InlineData(nameof(KaleShareController.WithdrawGrant))]

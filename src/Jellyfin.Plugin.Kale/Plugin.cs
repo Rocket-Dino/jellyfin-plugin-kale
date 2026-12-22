@@ -43,10 +43,20 @@ public class Plugin : BasePlugin<PluginConfiguration>
     /// Undo records for soundtrack fixes are kept (they hold no secret, and a reinstall can still
     /// undo a fix). Before that, the Known Proxies entries Kale added for its doorway are taken out of
     /// Jellyfin's list (the owner's own entries stay), because the record of which ones are Kale's is in
-    /// that configuration.
+    /// that configuration. First of all the doorway is stopped and its folder deleted, key included.
     /// </summary>
     public override void OnUninstalling()
     {
+        try
+        {
+            // The doorway stops, and its folder goes: the binary, the guest addresses, and its key, a secret
+            // (the address in every invitation embeds it) that must not outlive the plugin.
+            DoorwaySupervisor.Instance?.Uninstall();
+        }
+        catch (Exception)
+        {
+        }
+
         if (_serverConfig is not null)
         {
             try

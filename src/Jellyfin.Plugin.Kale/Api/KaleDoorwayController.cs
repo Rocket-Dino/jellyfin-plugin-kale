@@ -1,4 +1,7 @@
+using System;
+using System.Linq;
 using System.Net.Mime;
+using System.Threading.Tasks;
 using Jellyfin.Plugin.Kale.Share;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
@@ -24,17 +27,93 @@ public class KaleDoorwayController : ControllerBase
 {
     private readonly Doorway _doorway;
     private readonly GuestLocality _locality;
+    private readonly DoorwaySupervisor _supervisor;
+    private readonly DoorwayDevices _devices;
 
-    public KaleDoorwayController(Doorway doorway, GuestLocality locality)
+    public KaleDoorwayController(Doorway doorway, GuestLocality locality, DoorwaySupervisor supervisor, DoorwayDevices devices)
     {
         _doorway = doorway;
         _locality = locality;
+        _supervisor = supervisor;
+        _devices = devices;
     }
 
-    /// <summary>The doorway's state: off, guestsLookLocal, proxyMissing, restartNeeded or live; and whether it may run.</summary>
+    private DoorwayStatus WithProcess(DoorwayStatus status) => status with { Process = _supervisor.Runner.Snapshot() };
+
+    /// <summary>
+    /// The doorway's state: off, guestsLookLocal, proxyMissing, restartNeeded or live; whether it may run; and
+    /// <c>Process</c>, the doorway process itself (state, problem, restarts, relay, guest counts).
+    /// </summary>
     [HttpGet("Doorway")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<DoorwayStatus> Status() => _doorway.Status();
+    public async Task<ActionResult<DoorwayStatus>> Status()
+    {
+        await _supervisor.Runner.Refresh(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        return WithProcess(_doorway.Status());
+    }
+
+    /// <summary>
+    /// The doorway's address for invitations, while it runs. A BEARER SECRET (it embeds the doorway's pre-shared
+    /// key): admin only, never logged, and kept out of the status. 409 with the process state when it isn't running.
+    /// </summary>
+    [HttpGet("Doorway/Address")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public ActionResult<object> Address()
+    {
+        var address = _supervisor.Runner.Address();
+        if (address is null)
+        {
+            var p = _supervisor.Runner.Snapshot();
+            return Conflict(new { Outcome = p.State, p.Problem });
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        return new { Address = address };
+    }
+
+    /// <summary>The guest devices the doorway admits, with each one's address (Jellyfin sees it there) and whether it is connected.</summary>
+    [HttpGet("Doorway/Devices")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<object>> Devices()
+    {
+        await _supervisor.Runner.Refresh(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        var peers = _supervisor.Runner.Peers().ToDictionary(p => p.Key, StringComparer.Ordinal);
+        return _devices.List().Select(d =>
+        {
+            peers.TryGetValue(d.Key, out var p);
+            return new
+            {
+                d.Id,
+                d.UserId,
+                d.GrantId,
+                d.DeviceName,
+                d.AddedUtc,
+                d.Key,
+                Address = p?.Address,
+                Connected = p?.Connected ?? false,
+                Path = p?.Path,
+            };
+        }).ToList();
+    }
+
+    /// <summary>
+    /// Stop admitting one guest device: the doorway refuses its next request at once, resets its open
+    /// connections and drops its tunnel, without restarting. Its Jellyfin session is not touched.
+    /// </summary>
+    [HttpDelete("Doorway/Devices/{id}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> RevokeDevice([FromRoute] Guid id)
+    {
+        if (_devices.Remove(d => d.Id == id) == 0)
+        {
+            return NotFound();
+        }
+
+        await _supervisor.Runner.SyncNow().ConfigureAwait(false);
+        return NoContent();
+    }
 
     /// <summary>
     /// Turn sharing through the doorway on: appends the doorway's upstream to Known Proxies (keeping
@@ -47,13 +126,19 @@ public class KaleDoorwayController : ControllerBase
     public ActionResult<DoorwayStatus> Enable()
     {
         var (status, refused) = _doorway.Enable();
-        return refused ? Conflict(status) : status;
+        _supervisor.Runner.Poke();
+        return refused ? Conflict(WithProcess(status)) : WithProcess(status);
     }
 
-    /// <summary>Turn it off: removes only the Known Proxies entries Kale added.</summary>
+    /// <summary>Turn it off: removes only the Known Proxies entries Kale added, and stops the doorway.</summary>
     [HttpPost("Doorway/Disable")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<DoorwayStatus> Disable() => _doorway.Disable();
+    public ActionResult<DoorwayStatus> Disable()
+    {
+        var status = _doorway.Disable();
+        _supervisor.Runner.Poke();
+        return WithProcess(status);
+    }
 
     /// <summary>Is any Kale Share guest being treated as local, and what fixes it.</summary>
     [HttpGet("GuestLocality")]

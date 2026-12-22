@@ -16,10 +16,16 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<DefaultAudioRepair>();
         serviceCollection.AddSingleton<MemberRulesSource>();
+        // Remains inert unless the owner enables managed sharing and the
+        // native proxy configuration needs a restart. Never enable on install.
+        serviceCollection.AddSingleton<DoorwayForwarding>();
+        serviceCollection.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(
+            sp => sp.GetRequiredService<DoorwayForwarding>());
         serviceCollection.AddSingleton<Doorway>();
         serviceCollection.AddSingleton<GuestLocality>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<GuestLocality>());
-        serviceCollection.AddSingleton(_ => new ShareGrants(
+        // Every change to the grants or the admitted devices changes the doorway's allow list: poke its supervisor.
+        serviceCollection.AddSingleton(sp => new ShareGrants(
             () => Plugin.Instance?.Configuration.ShareGrants ?? new(),
             grants =>
             {
@@ -28,8 +34,25 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
                     plugin.Configuration.ShareGrants = grants;
                     plugin.SaveConfiguration();
                 }
+
+                DoorwaySupervisor.Instance?.Runner.Poke();
             },
             () => DateTime.UtcNow));
+        serviceCollection.AddSingleton(_ => new DoorwayDevices(
+            () => Plugin.Instance?.Configuration.DoorwayDevices ?? new(),
+            devices =>
+            {
+                if (Plugin.Instance is { } plugin)
+                {
+                    plugin.Configuration.DoorwayDevices = devices;
+                    plugin.SaveConfiguration();
+                }
+
+                DoorwaySupervisor.Instance?.Runner.Poke();
+            },
+            () => DateTime.UtcNow));
+        serviceCollection.AddSingleton<DoorwaySupervisor>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<DoorwaySupervisor>());
         // The broker's own connection pool: Seerr is one host on the LAN, and recycling connections
         // keeps a changed address (DNS) from pinning a dead one.
         serviceCollection.AddSingleton(sp => new SeerrBroker(

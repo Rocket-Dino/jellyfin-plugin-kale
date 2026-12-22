@@ -25,9 +25,9 @@ public class DoorwayTests
     [Fact]
     public void AppendKeepsTheOwnersListAndAddsOneEntry()
     {
-        var owner = new[] { "10.20.0.10", "proxy.lan", "192.168.0.0/16" };
+        var owner = new[] { "10.0.1.110", "proxy.lan", "192.168.0.0/16" };
         var (list, added) = KnownProxyList.Append(owner, V4);
-        Assert.Equal(new[] { "10.20.0.10", "proxy.lan", "192.168.0.0/16", "127.0.0.1" }, list);
+        Assert.Equal(new[] { "10.0.1.110", "proxy.lan", "192.168.0.0/16", "127.0.0.1" }, list);
         Assert.Equal("127.0.0.1", added);
     }
 
@@ -55,8 +55,8 @@ public class DoorwayTests
     [Fact]
     public void RemoveTakesOnlyOurEntryAndKeepsTheOwnersInOrder()
     {
-        var list = new[] { "10.20.0.10", "127.0.0.1", "proxy.lan" };
-        Assert.Equal(new[] { "10.20.0.10", "proxy.lan" }, KnownProxyList.Remove(list, new[] { "127.0.0.1" }));
+        var list = new[] { "10.0.1.110", "127.0.0.1", "proxy.lan" };
+        Assert.Equal(new[] { "10.0.1.110", "proxy.lan" }, KnownProxyList.Remove(list, new[] { "127.0.0.1" }));
         Assert.Equal(list, KnownProxyList.Remove(list, Array.Empty<string>()));
         // The owner had listed it too (twice in all): one goes, theirs stays.
         Assert.Equal(new[] { "127.0.0.1", "x" }, KnownProxyList.Remove(new[] { "127.0.0.1", "x", "127.0.0.1" }, new[] { "127.0.0.1" }));
@@ -127,9 +127,9 @@ public class DoorwayTests
         // Measured fact of ASP.NET + Jellyfin, pinned so a change shows: Jellyfin keeps the options'
         // default loopback entries when Known Proxies is non-empty, so loopback is trusted on ANY server
         // whose owner lists a proxy. (Why a raw TCP relay on loopback is never acceptable.)
-        Assert.True(ForwardingTrust.Trusts(AsJellyfinStarts("10.20.0.10"), V4));
-        Assert.True(ForwardingTrust.Trusts(AsJellyfinStarts("10.20.0.10"), IPAddress.IPv6Loopback));
-        Assert.False(ForwardingTrust.Trusts(AsJellyfinStarts("10.20.0.10"), IPAddress.Parse("10.20.0.11")));
+        Assert.True(ForwardingTrust.Trusts(AsJellyfinStarts("10.0.1.110"), V4));
+        Assert.True(ForwardingTrust.Trusts(AsJellyfinStarts("10.0.1.110"), IPAddress.IPv6Loopback));
+        Assert.False(ForwardingTrust.Trusts(AsJellyfinStarts("10.0.1.110"), IPAddress.Parse("10.0.1.111")));
     }
 
     [Fact]
@@ -160,13 +160,13 @@ public class DoorwayTests
     [Fact]
     public void ReleaseRemovesOnlyOurEntriesAndForgetsThem()
     {
-        var net = new NetworkConfiguration { KnownProxies = new[] { "10.20.0.10", "127.0.0.1" } };
+        var net = new NetworkConfiguration { KnownProxies = new[] { "10.0.1.110", "127.0.0.1" } };
         var config = FakeConfig.Create(net);
         var settings = new PluginConfiguration { DoorwayKnownProxies = new() { "127.0.0.1" } };
 
         Doorway.ReleaseKnownProxies(config, settings);
 
-        Assert.Equal(new[] { "10.20.0.10" }, net.KnownProxies);
+        Assert.Equal(new[] { "10.0.1.110" }, net.KnownProxies);
         Assert.Empty(settings.DoorwayKnownProxies);
         Assert.Equal(1, FakeConfig.Saves(config));
 

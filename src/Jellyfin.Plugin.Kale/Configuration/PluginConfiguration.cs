@@ -59,6 +59,13 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public List<string> LanExclusionsAdded { get; set; } = new();
 
+    /// <summary>
+    /// Guest devices the doorway admits (kale#372 §3): public keys, not secrets, but kept out of Jellyfin's
+    /// configuration endpoint like the grants; listed through <c>/Kale/Share/Doorway/Devices</c>.
+    /// </summary>
+    [JsonIgnore]
+    public List<DoorwayDevice> DoorwayDevices { get; set; } = new();
+
     /// <summary>Kale Share guests' last local and remote sightings (ADR-020 §1c point 6). Addresses, not secrets.</summary>
     [JsonIgnore]
     public List<GuestSighting> GuestSightings { get; set; } = new();

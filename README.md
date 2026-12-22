@@ -8,6 +8,11 @@ Kale works without it. With it installed:
   may request and who may approve. The Seerr API key stays on your server.
 - **Kale can fix a file's default soundtrack** when an admin asks, by changing only the Matroska
   header's flags. No other bytes change, and it can be undone.
+- **Kale Share** lets an administrator invite an existing member to watch away from home.
+  On version 0.6.0.0, sharing stays off until an administrator enables it. The plugin then
+  downloads the connection helper for your server from getkale.app and checks its SHA-256
+  digest before running it. Tailscale relays can carry encrypted playback when a direct
+  connection is unavailable.
 
 Supports Jellyfin 10.11 and 12.x.
 
@@ -17,6 +22,9 @@ An admin usually installs it from the Kale app, which asks before restarting Jel
 
 1. Jellyfin Dashboard → Plugins → Repositories → add `https://getkale.app/jellyfin/manifest.json`
 2. Catalogue → **Kale** → Install, then restart Jellyfin.
+
+For early releases use `https://getkale.app/jellyfin/beta/manifest.json` instead.
+Use one repository at a time. The invitation feature also needs a compatible Kale app.
 
 ## Remove
 
@@ -31,5 +39,10 @@ scripts/test.sh                                                       # unit tes
 ```
 
 ## Licence
+
+The connection helper builds with Go and zsh. Run `doorway/build.sh --check` to
+rebuild all seven platforms and compare their digests with the plugin. To produce
+the files, run `doorway/build.sh`, then `(cd doorway && python3 ../scripts/doorway_notices.py)`.
+See the [helper notices](doorway/THIRD-PARTY-NOTICES.txt).
 
 GPL-3.0-or-later. See [LICENSE](LICENSE). © Rocket Dino Pty Ltd.

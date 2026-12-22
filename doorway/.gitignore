@@ -1,0 +1,3 @@
+.gvisor-patched/
+.build.mod
+.build.sum

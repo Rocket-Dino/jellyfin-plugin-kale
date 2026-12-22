@@ -41,7 +41,8 @@ public class KaleController : ControllerBase
         Version = typeof(KaleController).Assembly.GetName().Version?.ToString(),
         Repairs = new[] { "defaultAudio" },
         Requests = new { Configured = Plugin.Instance?.Configuration.Seerr is not null },
-        Share = new { Grants = true, SelfGrants = KaleShareController.SelfGrantsAllowed(_config), Doorway = true, GuestLocality = true },
+        Share = new { Grants = true, SelfGrants = KaleShareController.SelfGrantsAllowed(_config), Doorway = true, GuestLocality = true, Enrolment = true,
+            TVPairing = Share.PairingAuthorization.Configured },
     };
 
     /// <summary>Would making this audio stream the default work? Reads the file; writes nothing.</summary>

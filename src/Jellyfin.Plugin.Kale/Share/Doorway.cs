@@ -155,6 +155,16 @@ public sealed record DoorwayStatus(
     bool GuestsAdmitted,
     string? AdmitRefusal)
 {
+    /// <summary>
+    /// The doorway process itself (kale#372): whether it runs, and why not. Set by the controller from the
+    /// supervisor; absent from a status made without one.
+    /// </summary>
+    public DoorwayProcessStatus? Process { get; init; }
+
+    /// <summary>The preview filter handles doorway requests until the next normal startup.
+    /// KnownProxyLive always describes Jellyfin's own global forwarding settings.</summary>
+    public bool TemporaryForwarding { get; init; }
+
     /// <summary>Sharing through the doorway is not turned on.</summary>
     public const string Off = "off";
 
@@ -171,14 +181,14 @@ public sealed record DoorwayStatus(
     public const string Live = "live";
 
     /// <summary>
-    /// The doorway may run only when Jellyfin is ALREADY trusting its upstream address and classes every
-    /// guest address as remote. Running it before the restart would be the kale#373 bug itself: the
-    /// header ignored, every guest seen as loopback, so local.
+    /// Require actual forwarding and remote classification. A saved proxy entry alone
+    /// would make Jellyfin see the guest as loopback (local), the kale#373 bug.
     /// </summary>
     public static DoorwayStatus Compute(bool enabled, bool configured, bool live, int localGuestAddresses,
-        string? admitRefusal, IPAddress upstream)
+        string? admitRefusal, IPAddress upstream, bool temporaryForwarding = false)
     {
-        var outcome = (localGuestAddresses, enabled, configured, live) switch
+        var temporary = temporaryForwarding && !live && admitRefusal == null;
+        var outcome = (localGuestAddresses, enabled, configured, live || temporary) switch
         {
             ( > 0, _, _, _) => GuestsLookLocal,
             (_, false, _, _) => Off,
@@ -197,13 +207,13 @@ public sealed record DoorwayStatus(
             live,
             localGuestAddresses,
             GuestsAdmitted: admitRefusal is null,
-            admitRefusal);
+            admitRefusal) { TemporaryForwarding = outcome == Live && temporary };
     }
 }
 
 /// <summary>
 /// The plugin's half of the doorway (kale#373): Known Proxies, and the go/no-go for running it. It never
-/// restarts Jellyfin (Kale asks the admin, kale#375) and does not yet download or supervise the binary.
+/// restarts Jellyfin (Kale asks the admin, kale#375). <see cref="DoorwaySupervisor"/> runs the binary.
 /// </summary>
 public sealed class Doorway
 {
@@ -212,15 +222,17 @@ public sealed class Doorway
     private readonly IOptions<ForwardedHeadersOptions> _forwarded;
     private readonly IServerApplicationHost _host;
     private readonly ILogger<Doorway> _logger;
+    private readonly DoorwayForwarding? _preview;
 
     public Doorway(IServerConfigurationManager config, INetworkManager network, IOptions<ForwardedHeadersOptions> forwarded,
-        IServerApplicationHost host, ILogger<Doorway> logger)
+        IServerApplicationHost host, ILogger<Doorway> logger, DoorwayForwarding? preview = null)
     {
         _config = config;
         _network = network;
         _forwarded = forwarded;
         _host = host;
         _logger = logger;
+        _preview = preview;
     }
 
     private static PluginConfiguration Settings => Plugin.Instance?.Configuration ?? new PluginConfiguration();
@@ -242,7 +254,7 @@ public sealed class Doorway
             ForwardingTrust.Trusts(_forwarded.Value, upstream),
             local,
             refusal == RemoteAccessPolicyResult.Allow ? null : refusal.ToString(),
-            upstream);
+            upstream, _preview?.ActiveFor(upstream) == true);
     }
 
     /// <summary>
@@ -283,6 +295,11 @@ public sealed class Doorway
         }
 
         var after = Status();
+        if (_preview?.TryActivate(after, _forwarded.Value) == true)
+        {
+            after = Status();
+        }
+
         if (after.RestartNeeded)
         {
             _host.NotifyPendingRestart(); // flags it; Kale asks the admin (kale#375). Never restarts.
@@ -298,6 +315,7 @@ public sealed class Doorway
     /// </summary>
     public DoorwayStatus Disable()
     {
+        _preview?.Disable();
         if (Plugin.Instance is { } plugin)
         {
             ReleaseKnownProxies(_config, plugin.Configuration);

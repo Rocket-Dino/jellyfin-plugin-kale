@@ -45,6 +45,13 @@ public sealed class ShareGrant
     /// another of the same person's devices. Null on an invitation the owner made.
     /// </summary>
     public string? FromDevice { get; set; }
+
+    /// <summary>
+    /// The invitation's doorway enrolment key (kale#372 §3), a Tailcat public key the owner's app derived from the
+    /// secret: while the invitation is open, the doorway admits a connection with this key to the Redeem route
+    /// only. Null for an invitation that does not come through the doorway. Public: not a secret.
+    /// </summary>
+    public string? EnrolmentKey { get; set; }
 }
 
 public enum SelfGrantOutcome
@@ -129,8 +136,21 @@ public sealed class ShareGrants
     public static bool IsHash(string value) =>
         value.Length == 64 && value.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
-    /// <returns>The new grant, or null when the hash or the expiry is not acceptable.</returns>
-    public ShareGrant? Create(Guid userId, string secretHash, string label, DateTime expiresUtc)
+    /// <summary>No key (an invitation that doesn't use the doorway), or a well-formed one, normalised.</summary>
+    private static bool EnrolmentKeyAcceptable(string? key, out string? normal)
+    {
+        normal = null;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return true;
+        }
+
+        normal = DoorwayDevices.NormalKey(key);
+        return normal is not null;
+    }
+
+    /// <returns>The new grant, or null when the hash, the expiry or the enrolment key is not acceptable.</returns>
+    public ShareGrant? Create(Guid userId, string secretHash, string label, DateTime expiresUtc, string? enrolmentKey = null)
     {
         var now = _now();
         var hash = secretHash.Trim().ToLowerInvariant();
@@ -139,10 +159,15 @@ public sealed class ShareGrants
             return null;
         }
 
+        if (!EnrolmentKeyAcceptable(enrolmentKey, out var enrol))
+        {
+            return null;
+        }
+
         lock (_gate)
         {
             var grants = Pruned(_load(), now);
-            if (grants.Any(g => g.SecretHash == hash))
+            if (grants.Any(g => g.SecretHash == hash) || (enrol is not null && grants.Any(g => g.EnrolmentKey == enrol)))
             {
                 return null;
             }
@@ -155,6 +180,7 @@ public sealed class ShareGrants
                 Label = label.Trim(),
                 CreatedUtc = now,
                 ExpiresUtc = expiresUtc,
+                EnrolmentKey = enrol,
             };
             grants.Add(grant);
             _save(grants);
@@ -169,12 +195,13 @@ public sealed class ShareGrants
     /// for the same account, so the owner's app files it under the same guest; else
     /// <paramref name="fallbackLabel"/> (the account's name).
     /// </summary>
-    public (SelfGrantOutcome Outcome, ShareGrant? Grant) CreateSelf(Guid userId, string secretHash, string fromDevice, string fallbackLabel)
+    public (SelfGrantOutcome Outcome, ShareGrant? Grant) CreateSelf(Guid userId, string secretHash, string fromDevice, string fallbackLabel,
+        string? enrolmentKey = null)
     {
         var now = _now();
         var hash = secretHash.Trim().ToLowerInvariant();
         var device = fromDevice.Trim();
-        if (userId == Guid.Empty || !IsHash(hash) || device.Length == 0)
+        if (userId == Guid.Empty || !IsHash(hash) || device.Length == 0 || !EnrolmentKeyAcceptable(enrolmentKey, out var enrol))
         {
             return (SelfGrantOutcome.Invalid, null);
         }
@@ -182,7 +209,7 @@ public sealed class ShareGrants
         lock (_gate)
         {
             var grants = Pruned(_load(), now);
-            if (grants.Any(g => g.SecretHash == hash))
+            if (grants.Any(g => g.SecretHash == hash) || (enrol is not null && grants.Any(g => g.EnrolmentKey == enrol)))
             {
                 return (SelfGrantOutcome.Invalid, null);
             }
@@ -206,6 +233,7 @@ public sealed class ShareGrants
                 CreatedUtc = now,
                 ExpiresUtc = now + SelfLifetime,
                 FromDevice = device.Length > 100 ? device[..100] : device,
+                EnrolmentKey = enrol,
             };
             grants.Add(grant);
             _save(grants);

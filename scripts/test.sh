@@ -8,5 +8,10 @@ cd "${0:A:h}/.."
 DOTNET9=${DOTNET9:-$(brew --prefix dotnet@9 2>/dev/null)/libexec/dotnet}
 [[ -x $DOTNET9 ]] || { echo "no .NET 9 at $DOTNET9 — brew install dotnet@9" >&2; exit 1; }
 
-dotnet test tests/Jellyfin.Plugin.Kale.Tests -nologo -f net10.0
+# On SDK 11 hosts the .NET 10 shared framework may live outside the SDK.
+if [[ -n ${DOTNET10:-} ]]; then
+  dotnet test tests/Jellyfin.Plugin.Kale.Tests -nologo -f net10.0 -- RunConfiguration.DotNetHostPath=$DOTNET10
+else
+  dotnet test tests/Jellyfin.Plugin.Kale.Tests -nologo -f net10.0
+fi
 dotnet test tests/Jellyfin.Plugin.Kale.Tests -nologo -f net9.0 -- RunConfiguration.DotNetHostPath=$DOTNET9
