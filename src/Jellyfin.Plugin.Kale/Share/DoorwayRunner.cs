@@ -923,9 +923,12 @@ public sealed class DoorwayRunner : IDisposable
     private async Task RefreshStatus(DoorwayChild child, CancellationToken ct)
     {
         var status = await child.Request(new() { ["op"] = "status" }, _o.RequestTimeout, ct).ConfigureAwait(false);
-        if (status is { } st && st.TryGetProperty("peers", out var peers) && peers.ValueKind == JsonValueKind.Array)
+        // An empty allow list arrives as null (a nil slice in doorway 0.1.x), and that is an answer: nobody is
+        // admitted. A failed or malformed one is not, and keeps the last known list (kale#394).
+        if (status is { } st && st.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True
+            && st.TryGetProperty("peers", out var peers) && peers.ValueKind is JsonValueKind.Array or JsonValueKind.Null)
         {
-            var list = peers.EnumerateArray().Select(p => new DoorwayPeer(
+            var list = peers.ValueKind == JsonValueKind.Null ? new List<DoorwayPeer>() : peers.EnumerateArray().Select(p => new DoorwayPeer(
                 p.GetProperty("key").GetString() ?? string.Empty,
                 p.GetProperty("role").GetString() ?? string.Empty,
                 p.TryGetProperty("address", out var ad) ? ad.GetString() : null,

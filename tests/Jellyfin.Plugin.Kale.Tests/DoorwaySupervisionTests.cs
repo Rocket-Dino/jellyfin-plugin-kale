@@ -66,6 +66,9 @@ public sealed class DoorwaySupervisionTests : IDisposable
         while IFS= read -r line; do
           id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
           case "$line" in
+            *'"op":"status"'*) if [ -f "$dir/status-reply" ]; then echo "{\"id\":$id,$(cat "$dir/status-reply")}"; continue; fi ;;
+          esac
+          case "$line" in
             *'"op":"address"'*) echo "{\"id\":$id,\"ok\":true,\"address\":\"tcTESTADDRESS\"}" ;;
             *'"op":"status"'*) echo "{\"id\":$id,\"ok\":true,\"peers\":[{\"key\":\"nodekey:aa\",\"role\":\"guest\",\"address\":\"203.0.113.9\",\"connected\":true,\"path\":\"direct\",\"conns\":1}]}" ;;
             *'"op":"sync"'*) printf '%s\n' "$line" > "$dir/last-sync.json"; echo "{\"id\":$id,\"ok\":true,\"added\":0,\"removed\":0}" ;;
@@ -288,6 +291,43 @@ public sealed class DoorwaySupervisionTests : IDisposable
         }
 
         Assert.Equal(DoorwayState.Off, runner.Snapshot().State);
+    }
+
+    // kale#394: the helper says null for an empty list. Withdrawing the last invitation must show none left,
+    // while an answer that is no answer keeps the last known list.
+    [Fact]
+    public async Task AnEmptyStatusClearsTheListAndAFailedOneDoesNot()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var (runner, _, _) = Runner(FakeDoorway, FakeDoorway);
+        using var cts = new CancellationTokenSource();
+        var loop = Task.Run(() => runner.Run(cts.Token));
+        var reply = Path.Combine(_dir, "status-reply");
+        try
+        {
+            await Until(() => runner.Peers().Count == 1, "one device");
+
+            File.WriteAllText(reply, "\"ok\":false,\"error\":\"badRequest\",\"peers\":null");
+            await runner.Refresh(TimeSpan.FromSeconds(5));
+            Assert.Single(runner.Peers());
+
+            File.WriteAllText(reply, "\"ok\":true");
+            await runner.Refresh(TimeSpan.FromSeconds(5));
+            Assert.Single(runner.Peers());
+
+            File.WriteAllText(reply, "\"ok\":true,\"peers\":null");
+            await runner.Refresh(TimeSpan.FromSeconds(5));
+            Assert.Empty(runner.Peers());
+        }
+        finally
+        {
+            cts.Cancel();
+            await loop;
+        }
     }
 
     [Fact]

@@ -107,7 +107,7 @@ public class KaleShareController : ControllerBase
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public ActionResult<object> CreateGrant([FromBody] CreateGrantBody body)
+    public async Task<ActionResult<object>> CreateGrant([FromBody] CreateGrantBody body)
     {
         if (_users.GetUserById(body.UserId) is null)
         {
@@ -122,6 +122,7 @@ public class KaleShareController : ControllerBase
         }
 
         _logger.LogInformation("Kale Share: invitation {Grant} registered for user {User}, expires {Expires}", grant.Id, grant.UserId, grant.ExpiresUtc);
+        await AdmitNow(grant).ConfigureAwait(false);
         return new { grant.Id, grant.ExpiresUtc };
     }
 
@@ -213,8 +214,17 @@ public class KaleShareController : ControllerBase
         }
 
         _logger.LogInformation("Kale Share: user {User} made a sign-in {Grant} for another of their devices, from {Device}", grant!.UserId, grant.Id, grant.FromDevice);
+        await AdmitNow(grant).ConfigureAwait(false);
         return new { grant.Id, grant.ExpiresUtc };
     }
+
+    /// <summary>
+    /// Tell the doorway about a new sign-in's key before answering. Otherwise it learns on its own 15-second
+    /// tick, and a device that tries straight away (an Apple TV set up from a phone) is turned away until then.
+    /// The sign-in stands whatever comes of it: the tick remains the fallback.
+    /// </summary>
+    private Task AdmitNow(ShareGrant grant) =>
+        grant.EnrolmentKey is null ? Task.CompletedTask : _supervisor.Runner.SyncNow();
 
     /// <summary>The caller's own device sign-ins, without hashes.</summary>
     [HttpGet("SelfGrants")]
